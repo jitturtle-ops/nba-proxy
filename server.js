@@ -1,27 +1,24 @@
 // NBA Playoff Proxy Server
-// Hits ESPN endpoints and caches responses so Roblox can poll us instead of ESPN directly.
- 
+
 const express = require('express');
 const app = express();
 const PORT = process.env.PORT || 3000;
- 
+
 const cache = {};
 const CACHE_TTL = 8000;
- 
+
 async function fetchWithCache(key, url) {
   const now = Date.now();
   if (cache[key] && now - cache[key].time < CACHE_TTL) {
     return cache[key].data;
   }
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0' }
-  });
+  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
   if (!res.ok) throw new Error(`ESPN returned ${res.status}`);
   const data = await res.json();
   cache[key] = { time: now, data };
   return data;
 }
- 
+
 async function getFullGame(eventId) {
   const data = await fetchWithCache(
     `game-${eventId}`,
@@ -42,6 +39,7 @@ async function getFullGame(eventId) {
       const players = [];
       const stats = teamData.statistics?.[0];
       if (stats?.athletes) {
+        // Real ESPN order: MIN, PTS, FG, 3PT, FT, REB, AST, TO, STL, BLK, OREB, DREB, PF, +/-
         for (const athlete of stats.athletes) {
           const s = athlete.stats || [];
           players.push({
@@ -50,10 +48,20 @@ async function getFullGame(eventId) {
             position: athlete.athlete?.position?.abbreviation,
             starter: athlete.starter,
             didNotPlay: athlete.didNotPlay,
-            min: s[0], fg: s[1], threePt: s[2], ft: s[3],
-            oreb: s[4], dreb: s[5], reb: s[6], ast: s[7],
-            stl: s[8], blk: s[9], to: s[10], pf: s[11],
-            plusMinus: s[12], pts: s[13]
+            min: s[0],
+            pts: s[1],
+            fg: s[2],
+            threePt: s[3],
+            ft: s[4],
+            reb: s[5],
+            ast: s[6],
+            to: s[7],
+            stl: s[8],
+            blk: s[9],
+            oreb: s[10],
+            dreb: s[11],
+            pf: s[12],
+            plusMinus: s[13]
           });
         }
       }
@@ -88,11 +96,11 @@ async function getFullGame(eventId) {
     }
   };
 }
- 
+
 app.get('/', (req, res) => {
   res.json({ status: 'ok', message: 'NBA proxy running' });
 });
- 
+
 app.get('/games', async (req, res) => {
   try {
     const data = await fetchWithCache(
@@ -116,7 +124,7 @@ app.get('/games', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
- 
+
 app.get('/game/:id', async (req, res) => {
   try {
     const data = await fetchWithCache(
@@ -137,13 +145,12 @@ app.get('/game/:id', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
- 
+
 // =====================================================================
-// SIMULATION MODE — replays a finished game as if it were live.
-// Drip-feeds plays based on elapsed time × speed multiplier.
+// SIMULATION MODE
 // =====================================================================
-const sims = {}; // gameId -> { startedAt, speed, fullGame }
- 
+const sims = {};
+
 app.get('/sim/start/:id', async (req, res) => {
   try {
     const speed = parseFloat(req.query.speed) || 60;
@@ -161,7 +168,7 @@ app.get('/sim/start/:id', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
- 
+
 function simState(sim) {
   const elapsed = (Date.now() - sim.startedAt) / 1000;
   const gameSeconds = elapsed * sim.speed;
@@ -177,7 +184,7 @@ function simState(sim) {
     : (last ? `Q${last.period || 1}  ${last.clock || ""}` : "Pregame");
   return { visible, status, isPost, last };
 }
- 
+
 app.get('/sim/games', (req, res) => {
   const games = Object.entries(sims).map(([id, sim]) => {
     const s = simState(sim);
@@ -201,7 +208,7 @@ app.get('/sim/games', (req, res) => {
   });
   res.json({ games });
 });
- 
+
 app.get('/sim/game/:id', (req, res) => {
   const sim = sims[req.params.id];
   if (!sim) return res.status(404).json({ error: "no sim running for that id, hit /sim/start/:id first" });
@@ -213,7 +220,7 @@ app.get('/sim/game/:id', (req, res) => {
     teamStats: sim.fullGame.teamStats
   });
 });
- 
+
 app.get('/sim/reset/:id', (req, res) => {
   if (sims[req.params.id]) {
     sims[req.params.id].startedAt = Date.now();
@@ -222,12 +229,12 @@ app.get('/sim/reset/:id', (req, res) => {
     res.status(404).json({ error: "no such sim" });
   }
 });
- 
+
 app.get('/sim/stop/:id', (req, res) => {
   delete sims[req.params.id];
   res.json({ ok: true });
 });
- 
+
 app.listen(PORT, () => {
   console.log(`NBA proxy running on port ${PORT}`);
 });
