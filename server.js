@@ -19,33 +19,25 @@ async function fetchWithCache(key, url) {
   return data;
 }
 
-// Parse a play description and extract stat events.
-// Returns array of { player, stat, value } increments.
-function parsePlay(playText, allPlayerNames) {
+function findFirstName(text, sortedNames) {
+  for (const n of sortedNames) {
+    if (text.includes(n)) return n;
+  }
+  return null;
+}
+
+// Parse a play description into stat events.
+function parsePlay(playText, sortedNames) {
   if (!playText) return [];
   const events = [];
-  // Find player names in the text (longest match first to avoid "Smith" matching when "Jabari Smith Jr." is meant)
-  const sortedNames = [...allPlayerNames].sort((a, b) => b.length - a.length);
-  function findFirstName(text) {
-    for (const n of sortedNames) {
-      if (text.includes(n)) return n;
-    }
-    return null;
-  }
   const t = playText;
-  // Made shot patterns
-  // "X makes 27-foot three point jumper" -> 3 pts
-  // "X makes 10-foot pullup jump shot" -> 2 pts
-  // "X makes free throw" -> 1 pt
-  // "X makes layup" / "X makes dunk" -> 2 pts
   if (/\bmakes\b/i.test(t)) {
-    const scorer = findFirstName(t);
+    const scorer = findFirstName(t, sortedNames);
     if (scorer) {
       let pts = 2;
       if (/\bthree[\s-]point\b/i.test(t)) pts = 3;
       else if (/\bfree throw\b/i.test(t)) pts = 1;
       events.push({ player: scorer, stat: 'pts', value: pts });
-      // FG made (only if not free throw)
       if (pts !== 1) {
         events.push({ player: scorer, stat: 'fgm', value: 1 });
         events.push({ player: scorer, stat: 'fga', value: 1 });
@@ -57,15 +49,14 @@ function parsePlay(playText, allPlayerNames) {
         events.push({ player: scorer, stat: 'ftm', value: 1 });
         events.push({ player: scorer, stat: 'fta', value: 1 });
       }
-      // Assist: "(Y assists)"
       const assistMatch = t.match(/\(([^)]+)\s+assists?\)/i);
       if (assistMatch) {
-        const assister = findFirstName(assistMatch[1]);
+        const assister = findFirstName(assistMatch[1], sortedNames);
         if (assister) events.push({ player: assister, stat: 'ast', value: 1 });
       }
     }
   } else if (/\bmisses\b/i.test(t)) {
-    const shooter = findFirstName(t);
+    const shooter = findFirstName(t, sortedNames);
     if (shooter) {
       if (/\bfree throw\b/i.test(t)) {
         events.push({ player: shooter, stat: 'fta', value: 1 });
@@ -77,70 +68,50 @@ function parsePlay(playText, allPlayerNames) {
       }
     }
   }
-  // Rebounds: "X defensive rebound" / "X offensive rebound"
   const rebMatch = t.match(/^(.*?)\s+(offensive|defensive)\s+rebound/i);
   if (rebMatch) {
-    const rebounder = findFirstName(rebMatch[1]);
+    const rebounder = findFirstName(rebMatch[1], sortedNames);
     if (rebounder) {
       events.push({ player: rebounder, stat: 'reb', value: 1 });
-      if (rebMatch[2].toLowerCase() === 'offensive') {
-        events.push({ player: rebounder, stat: 'oreb', value: 1 });
-      } else {
-        events.push({ player: rebounder, stat: 'dreb', value: 1 });
-      }
+      events.push({ player: rebounder, stat: rebMatch[2].toLowerCase() === 'offensive' ? 'oreb' : 'dreb', value: 1 });
     }
   }
-  // Steal: "X steal"
   if (/\bsteal\b/i.test(t) && !/\bsteals?\)$/i.test(t)) {
-    const stealer = findFirstName(t);
+    const stealer = findFirstName(t, sortedNames);
     if (stealer) events.push({ player: stealer, stat: 'stl', value: 1 });
   }
-  // Block: "X block"
   if (/\bblock(s|ed)?\b/i.test(t)) {
-    const blocker = findFirstName(t);
+    const blocker = findFirstName(t, sortedNames);
     if (blocker) events.push({ player: blocker, stat: 'blk', value: 1 });
   }
-  // Turnover: "X turnover" / "X bad pass"
   if (/\bturnover\b/i.test(t) || /\bbad pass\b/i.test(t) || /\blost ball\b/i.test(t)) {
-    const tuPlayer = findFirstName(t);
+    const tuPlayer = findFirstName(t, sortedNames);
     if (tuPlayer) events.push({ player: tuPlayer, stat: 'to', value: 1 });
   }
-  // Foul
   if (/\bfoul\b/i.test(t)) {
-    const fouler = findFirstName(t);
+    const fouler = findFirstName(t, sortedNames);
     if (fouler) events.push({ player: fouler, stat: 'pf', value: 1 });
   }
   return events;
 }
 
-// Build a live box score by walking plays up to currentPlayIdx
+// Pick the "primary" player for a play (the actor — scorer, shooter, rebounder, etc.)
+function primaryPlayerFor(playText, sortedNames) {
+  if (!playText) return null;
+  return findFirstName(playText, sortedNames);
+}
+
 function buildLiveBoxScore(fullGame, currentPlayIdx) {
-  // Initialize player stats from the team rosters in the full box score
-  const liveTeams = fullGame.boxscore.teams.map(team => {
-    return {
-      abbr: team.abbr,
-      name: team.name,
-      color: team.color,
-      players: team.players.map(p => ({
-        name: p.name,
-        jersey: p.jersey,
-        position: p.position,
-        starter: p.starter,
-        didNotPlay: p.didNotPlay,
-        // Live counters (start from 0)
-        pts: 0,
-        fgm: 0, fga: 0,
-        tpm: 0, tpa: 0,
-        ftm: 0, fta: 0,
-        reb: 0, oreb: 0, dreb: 0,
-        ast: 0, stl: 0, blk: 0, to: 0, pf: 0,
-        plusMinus: 0,
-        // Minutes is hard to compute from plays alone — leave blank/dash
-        min: '-'
-      }))
-    };
-  });
-  // Build a name index for fast lookup
+  const liveTeams = fullGame.boxscore.teams.map(team => ({
+    abbr: team.abbr, name: team.name, color: team.color,
+    players: team.players.map(p => ({
+      name: p.name, jersey: p.jersey, position: p.position,
+      starter: p.starter, didNotPlay: p.didNotPlay,
+      pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0,
+      reb: 0, oreb: 0, dreb: 0, ast: 0, stl: 0, blk: 0, to: 0, pf: 0,
+      plusMinus: 0, min: '-'
+    }))
+  }));
   const playerLookup = {};
   const allNames = [];
   for (const team of liveTeams) {
@@ -151,10 +122,10 @@ function buildLiveBoxScore(fullGame, currentPlayIdx) {
       }
     }
   }
-  // Walk plays
+  const sortedNames = [...allNames].sort((a, b) => b.length - a.length);
   const plays = fullGame.plays.slice(0, currentPlayIdx);
   for (const play of plays) {
-    const events = parsePlay(play.text || '', allNames);
+    const events = parsePlay(play.text || '', sortedNames);
     for (const ev of events) {
       const p = playerLookup[ev.player];
       if (p && p[ev.stat] !== undefined) {
@@ -162,13 +133,11 @@ function buildLiveBoxScore(fullGame, currentPlayIdx) {
       }
     }
   }
-  // Format FG/3PT/FT as "made-attempted" strings to match how the UI renders
   for (const team of liveTeams) {
     for (const p of team.players) {
       p.fg = p.fga > 0 ? `${p.fgm}-${p.fga}` : '0-0';
       p.threePt = p.tpa > 0 ? `${p.tpm}-${p.tpa}` : '0-0';
       p.ft = p.fta > 0 ? `${p.ftm}-${p.fta}` : '0-0';
-      // Hide DNPs that have no activity — but keep all rostered players
     }
   }
   return { teams: liveTeams };
@@ -179,16 +148,8 @@ async function getFullGame(eventId) {
     `game-${eventId}`,
     `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${eventId}`
   );
-  const plays = (data.plays || []).map(p => ({
-    id: p.id,
-    text: p.text,
-    period: p.period?.number,
-    clock: p.clock?.displayValue,
-    scoreHome: p.homeScore,
-    scoreAway: p.awayScore,
-    teamId: p.team?.id
-  }));
   const boxscore = { teams: [] };
+  const allNames = [];
   if (data.boxscore?.players) {
     for (const teamData of data.boxscore.players) {
       const players = [];
@@ -196,7 +157,7 @@ async function getFullGame(eventId) {
       if (stats?.athletes) {
         for (const athlete of stats.athletes) {
           const s = athlete.stats || [];
-          players.push({
+          const player = {
             name: athlete.athlete?.displayName,
             jersey: athlete.athlete?.jersey,
             position: athlete.athlete?.position?.abbreviation,
@@ -205,7 +166,9 @@ async function getFullGame(eventId) {
             min: s[0], pts: s[1], fg: s[2], threePt: s[3], ft: s[4],
             reb: s[5], ast: s[6], to: s[7], stl: s[8], blk: s[9],
             oreb: s[10], dreb: s[11], pf: s[12], plusMinus: s[13]
-          });
+          };
+          players.push(player);
+          if (player.name) allNames.push(player.name);
         }
       }
       boxscore.teams.push({
@@ -216,6 +179,40 @@ async function getFullGame(eventId) {
       });
     }
   }
+  // Sort names long-to-short for matching
+  const sortedNames = [...allNames].sort((a, b) => b.length - a.length);
+  // Build a map from name -> { jersey, teamAbbr, color } so we can attach a key to each play
+  const nameMeta = {};
+  for (const team of boxscore.teams) {
+    for (const p of team.players) {
+      if (p.name) {
+        nameMeta[p.name] = {
+          jersey: p.jersey,
+          teamAbbr: team.abbr,
+          teamColor: team.color
+        };
+      }
+    }
+  }
+  const plays = (data.plays || []).map(p => {
+    const text = p.text || '';
+    const player = primaryPlayerFor(text, sortedNames);
+    const meta = player ? nameMeta[player] : null;
+    return {
+      id: p.id,
+      text,
+      period: p.period?.number,
+      clock: p.clock?.displayValue,
+      scoreHome: p.homeScore,
+      scoreAway: p.awayScore,
+      teamId: p.team?.id,
+      // Player attribution
+      playerName: player,
+      playerJersey: meta?.jersey,
+      playerTeam: meta?.teamAbbr,
+      playerColor: meta?.teamColor
+    };
+  });
   const teamStats = [];
   if (data.boxscore?.teams) {
     for (const t of data.boxscore.teams) {
@@ -275,7 +272,6 @@ app.get('/game/:id', async (req, res) => {
       `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${req.params.id}`
     );
     const game = await getFullGame(req.params.id);
-    // Live box score from plays (works for in-progress games via real ESPN feeds too)
     const isFinal = data.header?.competitions?.[0]?.status?.type?.state === 'post';
     const boxscore = isFinal ? game.boxscore : buildLiveBoxScore(game, game.plays.length);
     res.json({
@@ -292,7 +288,6 @@ app.get('/game/:id', async (req, res) => {
   }
 });
 
-// =========================== SIMULATION ===========================
 const sims = {};
 
 app.get('/sim/start/:id', async (req, res) => {
@@ -350,7 +345,6 @@ app.get('/sim/game/:id', (req, res) => {
   const sim = sims[req.params.id];
   if (!sim) return res.status(404).json({ error: "no sim running for that id" });
   const s = simState(sim);
-  // Live computed box score up to current play
   const liveBox = buildLiveBoxScore(sim.fullGame, s.playIdx);
   res.json({
     gameInfo: { status: s.status, state: s.isPost ? "post" : "in" },
