@@ -281,14 +281,35 @@ app.get('/standings', async (req, res) => {
 // Round names come from event notes ("East 1st Round - Game 3", "Conference Finals", etc.).
 // Series score comes from header.competitions[0].series.
 async function fetchPlayoffEvents() {
-  // Pull the seasontype=3 (playoffs) scoreboard, which gives ALL playoff events
-  // for the current playoff window in a single call.
-  const data = await fetchWithCache(
-    'playoff-scoreboard',
-    'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?seasontype=3&limit=200',
-    BRACKET_TTL
-  );
-  return data.events || [];
+  // ESPN's seasontype=3 scoreboard only returns games for a single day. To build
+  // the full bracket we walk the past 30 days through the next 7. Each date's
+  // scoreboard is cached for BRACKET_TTL so repeat calls are basically free.
+  const today = new Date();
+  const dates = [];
+  for (let d = -30; d <= 7; d++) {
+    const target = new Date(today.getTime() + d * 86400 * 1000);
+    const y = target.getUTCFullYear();
+    const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(target.getUTCDate()).padStart(2, '0');
+    dates.push(`${y}${m}${day}`);
+  }
+  const allEvents = [];
+  for (let i = 0; i < dates.length; i += 5) {
+    const batch = dates.slice(i, i + 5);
+    const results = await Promise.allSettled(batch.map(dateStr =>
+      fetchWithCache(
+        `playoff-sb-${dateStr}`,
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${dateStr}&seasontype=3`,
+        BRACKET_TTL
+      )
+    ));
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value && r.value.events) {
+        allEvents.push(...r.value.events);
+      }
+    }
+  }
+  return allEvents;
 }
 
 function normalizeRoundLabel(headline) {
