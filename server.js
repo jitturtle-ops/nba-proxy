@@ -26,7 +26,6 @@ function findFirstName(text, sortedNames) {
   return null;
 }
 
-// Parse a play description into stat events.
 function parsePlay(playText, sortedNames) {
   if (!playText) return [];
   const events = [];
@@ -49,9 +48,9 @@ function parsePlay(playText, sortedNames) {
         events.push({ player: scorer, stat: 'ftm', value: 1 });
         events.push({ player: scorer, stat: 'fta', value: 1 });
       }
-      const assistMatch = t.match(/\(([^)]+)\s+assists?\)/i);
-      if (assistMatch) {
-        const assister = findFirstName(assistMatch[1], sortedNames);
+      const am = t.match(/\(([^)]+)\s+assists?\)/i);
+      if (am) {
+        const assister = findFirstName(am[1], sortedNames);
         if (assister) events.push({ player: assister, stat: 'ast', value: 1 });
       }
     }
@@ -62,40 +61,33 @@ function parsePlay(playText, sortedNames) {
         events.push({ player: shooter, stat: 'fta', value: 1 });
       } else {
         events.push({ player: shooter, stat: 'fga', value: 1 });
-        if (/\bthree[\s-]point\b/i.test(t)) {
-          events.push({ player: shooter, stat: 'tpa', value: 1 });
-        }
+        if (/\bthree[\s-]point\b/i.test(t)) events.push({ player: shooter, stat: 'tpa', value: 1 });
       }
     }
   }
   const rebMatch = t.match(/^(.*?)\s+(offensive|defensive)\s+rebound/i);
   if (rebMatch) {
-    const rebounder = findFirstName(rebMatch[1], sortedNames);
-    if (rebounder) {
-      events.push({ player: rebounder, stat: 'reb', value: 1 });
-      events.push({ player: rebounder, stat: rebMatch[2].toLowerCase() === 'offensive' ? 'oreb' : 'dreb', value: 1 });
+    const rb = findFirstName(rebMatch[1], sortedNames);
+    if (rb) {
+      events.push({ player: rb, stat: 'reb', value: 1 });
+      events.push({ player: rb, stat: rebMatch[2].toLowerCase() === 'offensive' ? 'oreb' : 'dreb', value: 1 });
     }
   }
   if (/\bsteal\b/i.test(t) && !/\bsteals?\)$/i.test(t)) {
-    const stealer = findFirstName(t, sortedNames);
-    if (stealer) events.push({ player: stealer, stat: 'stl', value: 1 });
+    const s = findFirstName(t, sortedNames); if (s) events.push({ player: s, stat: 'stl', value: 1 });
   }
   if (/\bblock(s|ed)?\b/i.test(t)) {
-    const blocker = findFirstName(t, sortedNames);
-    if (blocker) events.push({ player: blocker, stat: 'blk', value: 1 });
+    const b = findFirstName(t, sortedNames); if (b) events.push({ player: b, stat: 'blk', value: 1 });
   }
   if (/\bturnover\b/i.test(t) || /\bbad pass\b/i.test(t) || /\blost ball\b/i.test(t)) {
-    const tuPlayer = findFirstName(t, sortedNames);
-    if (tuPlayer) events.push({ player: tuPlayer, stat: 'to', value: 1 });
+    const tu = findFirstName(t, sortedNames); if (tu) events.push({ player: tu, stat: 'to', value: 1 });
   }
   if (/\bfoul\b/i.test(t)) {
-    const fouler = findFirstName(t, sortedNames);
-    if (fouler) events.push({ player: fouler, stat: 'pf', value: 1 });
+    const f = findFirstName(t, sortedNames); if (f) events.push({ player: f, stat: 'pf', value: 1 });
   }
   return events;
 }
 
-// Pick the "primary" player for a play (the actor — scorer, shooter, rebounder, etc.)
 function primaryPlayerFor(playText, sortedNames) {
   if (!playText) return null;
   return findFirstName(playText, sortedNames);
@@ -112,33 +104,20 @@ function buildLiveBoxScore(fullGame, currentPlayIdx) {
       plusMinus: 0, min: '-'
     }))
   }));
-  const playerLookup = {};
-  const allNames = [];
-  for (const team of liveTeams) {
-    for (const p of team.players) {
-      if (p.name) {
-        playerLookup[p.name] = p;
-        allNames.push(p.name);
-      }
-    }
-  }
-  const sortedNames = [...allNames].sort((a, b) => b.length - a.length);
+  const lookup = {}, names = [];
+  for (const t of liveTeams) for (const p of t.players) if (p.name) { lookup[p.name] = p; names.push(p.name); }
+  const sortedNames = [...names].sort((a, b) => b.length - a.length);
   const plays = fullGame.plays.slice(0, currentPlayIdx);
   for (const play of plays) {
-    const events = parsePlay(play.text || '', sortedNames);
-    for (const ev of events) {
-      const p = playerLookup[ev.player];
-      if (p && p[ev.stat] !== undefined) {
-        p[ev.stat] += ev.value;
-      }
+    for (const ev of parsePlay(play.text || '', sortedNames)) {
+      const p = lookup[ev.player];
+      if (p && p[ev.stat] !== undefined) p[ev.stat] += ev.value;
     }
   }
-  for (const team of liveTeams) {
-    for (const p of team.players) {
-      p.fg = p.fga > 0 ? `${p.fgm}-${p.fga}` : '0-0';
-      p.threePt = p.tpa > 0 ? `${p.tpm}-${p.tpa}` : '0-0';
-      p.ft = p.fta > 0 ? `${p.ftm}-${p.fta}` : '0-0';
-    }
+  for (const t of liveTeams) for (const p of t.players) {
+    p.fg = p.fga > 0 ? `${p.fgm}-${p.fga}` : '0-0';
+    p.threePt = p.tpa > 0 ? `${p.tpm}-${p.tpa}` : '0-0';
+    p.ft = p.fta > 0 ? `${p.ftm}-${p.fta}` : '0-0';
   }
   return { teams: liveTeams };
 }
@@ -158,11 +137,9 @@ async function getFullGame(eventId) {
         for (const athlete of stats.athletes) {
           const s = athlete.stats || [];
           const player = {
-            name: athlete.athlete?.displayName,
-            jersey: athlete.athlete?.jersey,
+            name: athlete.athlete?.displayName, jersey: athlete.athlete?.jersey,
             position: athlete.athlete?.position?.abbreviation,
-            starter: athlete.starter,
-            didNotPlay: athlete.didNotPlay,
+            starter: athlete.starter, didNotPlay: athlete.didNotPlay,
             min: s[0], pts: s[1], fg: s[2], threePt: s[3], ft: s[4],
             reb: s[5], ast: s[6], to: s[7], stl: s[8], blk: s[9],
             oreb: s[10], dreb: s[11], pf: s[12], plusMinus: s[13]
@@ -172,54 +149,32 @@ async function getFullGame(eventId) {
         }
       }
       boxscore.teams.push({
-        abbr: teamData.team.abbreviation,
-        name: teamData.team.displayName,
-        color: teamData.team.color,
-        players
+        abbr: teamData.team.abbreviation, name: teamData.team.displayName,
+        color: teamData.team.color, players
       });
     }
   }
-  // Sort names long-to-short for matching
   const sortedNames = [...allNames].sort((a, b) => b.length - a.length);
-  // Build a map from name -> { jersey, teamAbbr, color } so we can attach a key to each play
   const nameMeta = {};
-  for (const team of boxscore.teams) {
-    for (const p of team.players) {
-      if (p.name) {
-        nameMeta[p.name] = {
-          jersey: p.jersey,
-          teamAbbr: team.abbr,
-          teamColor: team.color
-        };
-      }
-    }
+  for (const team of boxscore.teams) for (const p of team.players) if (p.name) {
+    nameMeta[p.name] = { jersey: p.jersey, teamAbbr: team.abbr, teamColor: team.color };
   }
   const plays = (data.plays || []).map(p => {
     const text = p.text || '';
     const player = primaryPlayerFor(text, sortedNames);
     const meta = player ? nameMeta[player] : null;
     return {
-      id: p.id,
-      text,
-      period: p.period?.number,
-      clock: p.clock?.displayValue,
-      scoreHome: p.homeScore,
-      scoreAway: p.awayScore,
-      teamId: p.team?.id,
-      // Player attribution
-      playerName: player,
-      playerJersey: meta?.jersey,
-      playerTeam: meta?.teamAbbr,
-      playerColor: meta?.teamColor
+      id: p.id, text, period: p.period?.number, clock: p.clock?.displayValue,
+      scoreHome: p.homeScore, scoreAway: p.awayScore, teamId: p.team?.id,
+      playerName: player, playerJersey: meta?.jersey,
+      playerTeam: meta?.teamAbbr, playerColor: meta?.teamColor
     };
   });
   const teamStats = [];
   if (data.boxscore?.teams) {
     for (const t of data.boxscore.teams) {
       const stats = {};
-      for (const stat of (t.statistics || [])) {
-        stats[stat.label] = stat.displayValue;
-      }
+      for (const stat of (t.statistics || [])) stats[stat.label] = stat.displayValue;
       teamStats.push({ abbr: t.team.abbreviation, stats });
     }
   }
@@ -227,9 +182,7 @@ async function getFullGame(eventId) {
   const home = comp?.competitors?.find(c => c.homeAway === 'home');
   const away = comp?.competitors?.find(c => c.homeAway === 'away');
   return {
-    plays,
-    boxscore,
-    teamStats,
+    plays, boxscore, teamStats,
     teams: {
       home: { abbr: home?.team?.abbreviation, name: home?.team?.displayName, color: home?.team?.color },
       away: { abbr: away?.team?.abbreviation, name: away?.team?.displayName, color: away?.team?.color }
@@ -237,32 +190,42 @@ async function getFullGame(eventId) {
   };
 }
 
-app.get('/', (req, res) => {
-  res.json({ status: 'ok', message: 'NBA proxy running' });
-});
+app.get('/', (req, res) => res.json({ status: 'ok', message: 'NBA proxy running' }));
+
+// Helper: fetch scoreboard for any date (today if not provided)
+async function fetchScoreboard(dateStr) {
+  const url = dateStr
+    ? `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${dateStr}`
+    : `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard`;
+  const cacheKey = dateStr ? `scoreboard-${dateStr}` : 'scoreboard';
+  return await fetchWithCache(cacheKey, url);
+}
+
+function normalizeGames(data) {
+  return (data.events || []).map(ev => {
+    const comp = ev.competitions[0];
+    const home = comp.competitors.find(c => c.homeAway === 'home');
+    const away = comp.competitors.find(c => c.homeAway === 'away');
+    return {
+      id: ev.id,
+      status: ev.status.type.shortDetail,
+      state: ev.status.type.state,
+      home: { abbr: home.team.abbreviation, name: home.team.displayName, score: home.score, color: home.team.color },
+      away: { abbr: away.team.abbreviation, name: away.team.displayName, score: away.score, color: away.team.color }
+    };
+  });
+}
 
 app.get('/games', async (req, res) => {
-  try {
-    const data = await fetchWithCache(
-      'scoreboard',
-      'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard'
-    );
-    const games = (data.events || []).map(ev => {
-      const comp = ev.competitions[0];
-      const home = comp.competitors.find(c => c.homeAway === 'home');
-      const away = comp.competitors.find(c => c.homeAway === 'away');
-      return {
-        id: ev.id,
-        status: ev.status.type.shortDetail,
-        state: ev.status.type.state,
-        home: { abbr: home.team.abbreviation, name: home.team.displayName, score: home.score, color: home.team.color },
-        away: { abbr: away.team.abbreviation, name: away.team.displayName, score: away.score, color: away.team.color }
-      };
-    });
-    res.json({ games });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  try { res.json({ games: normalizeGames(await fetchScoreboard()) }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Past games for a given date (YYYYMMDD)
+app.get('/games/date/:date', async (req, res) => {
+  if (!/^\d{8}$/.test(req.params.date)) return res.status(400).json({ error: 'date must be YYYYMMDD' });
+  try { res.json({ games: normalizeGames(await fetchScoreboard(req.params.date)) }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/game/:id', async (req, res) => {
@@ -279,45 +242,31 @@ app.get('/game/:id', async (req, res) => {
         status: data.header?.competitions?.[0]?.status?.type?.shortDetail,
         state: data.header?.competitions?.[0]?.status?.type?.state
       },
-      plays: game.plays,
-      boxscore,
-      teamStats: game.teamStats
+      plays: game.plays, boxscore, teamStats: game.teamStats
     });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 const sims = {};
-
 app.get('/sim/start/:id', async (req, res) => {
   try {
     const speed = parseFloat(req.query.speed) || 60;
     const fullGame = await getFullGame(req.params.id);
     sims[req.params.id] = { startedAt: Date.now(), speed, fullGame };
-    res.json({
-      ok: true, gameId: req.params.id, teams: fullGame.teams,
-      totalPlays: fullGame.plays.length, speed,
-      message: `Sim started. Speed ${speed}x. Total plays: ${fullGame.plays.length}`
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    res.json({ ok: true, gameId: req.params.id, totalPlays: fullGame.plays.length, speed });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 function simState(sim) {
   const elapsed = (Date.now() - sim.startedAt) / 1000;
   const gameSeconds = elapsed * sim.speed;
   const plays = sim.fullGame.plays;
-  const gameDuration = 48 * 60;
-  const progress = Math.min(gameSeconds / gameDuration, 1);
+  const progress = Math.min(gameSeconds / (48 * 60), 1);
   const playIdx = Math.floor(plays.length * progress);
   const visible = plays.slice(0, playIdx);
   const last = visible[visible.length - 1];
   const isPost = progress >= 1;
-  const status = isPost
-    ? "Final"
-    : (last ? `Q${last.period || 1}  ${last.clock || ""}` : "Pregame");
+  const status = isPost ? "Final" : (last ? `Q${last.period || 1}  ${last.clock || ""}` : "Pregame");
   return { visible, status, isPost, last, playIdx };
 }
 
@@ -326,48 +275,28 @@ app.get('/sim/games', (req, res) => {
     const s = simState(sim);
     return {
       id, status: s.status, state: s.isPost ? "post" : "in",
-      home: {
-        abbr: sim.fullGame.teams.home.abbr, name: sim.fullGame.teams.home.name,
-        color: sim.fullGame.teams.home.color,
-        score: s.last ? String(s.last.scoreHome || 0) : "0"
-      },
-      away: {
-        abbr: sim.fullGame.teams.away.abbr, name: sim.fullGame.teams.away.name,
-        color: sim.fullGame.teams.away.color,
-        score: s.last ? String(s.last.scoreAway || 0) : "0"
-      }
+      home: { abbr: sim.fullGame.teams.home.abbr, name: sim.fullGame.teams.home.name,
+        color: sim.fullGame.teams.home.color, score: s.last ? String(s.last.scoreHome || 0) : "0" },
+      away: { abbr: sim.fullGame.teams.away.abbr, name: sim.fullGame.teams.away.name,
+        color: sim.fullGame.teams.away.color, score: s.last ? String(s.last.scoreAway || 0) : "0" }
     };
   });
   res.json({ games });
 });
-
 app.get('/sim/game/:id', (req, res) => {
   const sim = sims[req.params.id];
-  if (!sim) return res.status(404).json({ error: "no sim running for that id" });
+  if (!sim) return res.status(404).json({ error: "no sim running" });
   const s = simState(sim);
-  const liveBox = buildLiveBoxScore(sim.fullGame, s.playIdx);
   res.json({
     gameInfo: { status: s.status, state: s.isPost ? "post" : "in" },
-    plays: s.visible,
-    boxscore: liveBox,
+    plays: s.visible, boxscore: buildLiveBoxScore(sim.fullGame, s.playIdx),
     teamStats: sim.fullGame.teamStats
   });
 });
-
 app.get('/sim/reset/:id', (req, res) => {
-  if (sims[req.params.id]) {
-    sims[req.params.id].startedAt = Date.now();
-    res.json({ ok: true });
-  } else {
-    res.status(404).json({ error: "no such sim" });
-  }
+  if (sims[req.params.id]) { sims[req.params.id].startedAt = Date.now(); res.json({ ok: true }); }
+  else res.status(404).json({ error: "no such sim" });
 });
+app.get('/sim/stop/:id', (req, res) => { delete sims[req.params.id]; res.json({ ok: true }); });
 
-app.get('/sim/stop/:id', (req, res) => {
-  delete sims[req.params.id];
-  res.json({ ok: true });
-});
-
-app.listen(PORT, () => {
-  console.log(`NBA proxy running on port ${PORT}`);
-});
+app.listen(PORT, () => console.log(`NBA proxy on port ${PORT}`));
